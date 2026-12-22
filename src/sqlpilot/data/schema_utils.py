@@ -51,7 +51,10 @@ def table_columns(db_path: str | Path, table: str) -> list[ColumnInfo]:
 
 def load_schema(db_path: str | Path) -> dict[str, list[str]]:
     """Map of ``{table: [column, ...]}`` preserving the declared casing."""
-    return {table: [c.name for c in table_columns(db_path, table)] for table in list_tables(db_path)}
+    return {
+        table: [c.name for c in table_columns(db_path, table)]
+        for table in list_tables(db_path)
+    }
 
 
 def _clean_ddl(sql: str) -> str:

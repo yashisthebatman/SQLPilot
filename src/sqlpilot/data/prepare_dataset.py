@@ -269,13 +269,17 @@ def prepare(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--spider-dir", required=True, help="Directory with train.json/dev.json/databases/")
+    parser.add_argument(
+        "--spider-dir", required=True, help="Directory with train.json/dev.json/databases/"
+    )
     parser.add_argument("--output-dir", default="data/processed")
     parser.add_argument("--seed", type=int, default=13)
     parser.add_argument("--val-db-fraction", type=float, default=0.12)
     parser.add_argument("--eval-size", type=int, default=400)
     parser.add_argument("--sample-rows-per-table", type=int, default=1)
-    parser.add_argument("--extra-jsonl", default=None, help="Optional extra JSONL rows (e.g. BIRD subset)")
+    parser.add_argument(
+        "--extra-jsonl", default=None, help="Optional extra JSONL rows (e.g. BIRD subset)"
+    )
     args = parser.parse_args(argv)
     manifest = prepare(
         spider_dir=args.spider_dir,
