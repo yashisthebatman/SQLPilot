@@ -75,9 +75,14 @@ def normalize_difficulty(value: Any, sql: str) -> str:
 
 
 def load_spider_rows(spider_dir: Path) -> list[dict[str, Any]]:
-    """Load train.json + dev.json from an official Spider directory."""
+    """Load train + dev rows from a Spider directory.
+
+    Accepts both the current layout (``train.json``) and the classic
+    release layout (``train_spider.json``).
+    """
     rows: list[dict[str, Any]] = []
-    for file_name in ("train.json", "dev.json"):
+    train_name = "train.json" if (spider_dir / "train.json").exists() else "train_spider.json"
+    for file_name in (train_name, "dev.json"):
         path = spider_dir / file_name
         if not path.exists():
             continue
@@ -93,7 +98,7 @@ def load_spider_rows(spider_dir: Path) -> list[dict[str, Any]]:
                 )
     if not rows:
         raise FileNotFoundError(
-            f"No train.json/dev.json found under {spider_dir}. "
+            f"No train.json/train_spider.json/dev.json found under {spider_dir}. "
             "Download Spider (https://yale-lily.github.io/spider) and point "
             "--spider-dir at the extracted directory."
         )
@@ -230,8 +235,11 @@ def prepare(
     def resolve_db(row: dict[str, Any]) -> Path | None:
         if row.get("db_path"):
             return Path(row["db_path"])
-        candidate = spider_dir / "databases" / row["db_id"] / f"{row['db_id']}.sqlite"
-        return candidate if candidate.exists() else None
+        for layout in ("databases", "database"):  # new layout, then classic
+            candidate = spider_dir / layout / row["db_id"] / f"{row['db_id']}.sqlite"
+            if candidate.exists():
+                return candidate
+        return None
 
     train_rows, val_rows, eval_rows = split_by_db(rows, seed, val_db_fraction, eval_size)
     splits: dict[str, list[dict[str, Any]]] = {}

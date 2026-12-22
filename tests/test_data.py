@@ -105,6 +105,29 @@ def _write_spider(root: Path, n_dbs: int = 10) -> None:
     (root / "dev.json").write_text("[]", encoding="utf-8")
 
 
+def test_prepare_accepts_classic_spider_layout(tmp_path):
+    # Classic release: train_spider.json + database/ (singular).
+    root = tmp_path / "spider_old"
+    for i in range(4):
+        db_dir = root / "database" / f"db{i}"
+        db_dir.mkdir(parents=True)
+        conn = sqlite3.connect(db_dir / f"db{i}.sqlite")
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        conn.commit()
+        conn.close()
+    items = [
+        {"db_id": f"db{i}", "question": "q?", "sql": "SELECT id FROM t"}
+        for i in range(4)
+    ]
+    (root / "train_spider.json").write_text(json.dumps(items), encoding="utf-8")
+    (root / "dev.json").write_text("[]", encoding="utf-8")
+    out = tmp_path / "processed_old"
+    manifest = prepare(root, out, seed=3, val_db_fraction=0.5, eval_size=1)
+    assert manifest["missing_db_rows_skipped"] == 0
+    total = sum(s["rows"] for s in manifest["splits"].values())
+    assert total == 4
+
+
 def test_prepare_splits_are_db_disjoint(tmp_path):
     spider = tmp_path / "spider"
     _write_spider(spider)

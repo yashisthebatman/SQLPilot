@@ -97,8 +97,10 @@ def extract_spider_zip(zip_path: Path, dest: Path) -> Path | None:
 
     with zipfile.ZipFile(zip_path) as zf:
         names = zf.namelist()
-        has_train = any(name.endswith("train.json") for name in names)
-        has_databases = any("/databases/" in name for name in names)
+        has_train = any(
+            name.endswith("train.json") or name.endswith("train_spider.json") for name in names
+        )
+        has_databases = any("/databases/" in name or "/database/" in name for name in names)
         if not (has_train and has_databases):
             return None
         dest.mkdir(parents=True, exist_ok=True)
@@ -108,9 +110,10 @@ def extract_spider_zip(zip_path: Path, dest: Path) -> Path | None:
             if not str(target).startswith(str(dest_resolved)):
                 continue  # zip-slip guard
             zf.extract(member, dest)
-    for hit in sorted(dest.rglob("train.json")):
-        if (hit.parent / "databases").exists():
-            return hit.parent
+    for pattern in ("train.json", "train_spider.json"):
+        for hit in sorted(dest.rglob(pattern)):
+            if (hit.parent / "databases").exists() or (hit.parent / "database").exists():
+                return hit.parent
     return None
 
 
@@ -119,10 +122,13 @@ def find_spider_dir() -> Path:
     roots = [Path("/kaggle/input"), Path("data/raw"), kaggle_working()]
     for root in roots:
         if root.exists():
-            for hit in sorted(root.rglob("train.json")):
-                if (hit.parent / "databases").exists():
-                    print(f"[sqlpilot] Spider found at {hit.parent}")
-                    return hit.parent
+            for pattern in ("train.json", "train_spider.json"):
+                for hit in sorted(root.rglob(pattern)):
+                    if (hit.parent / "databases").exists() or (
+                        hit.parent / "database"
+                    ).exists():
+                        print(f"[sqlpilot] Spider found at {hit.parent}")
+                        return hit.parent
     for root in roots:
         if root.exists():
             for zip_path in sorted(root.rglob("*.zip")):
