@@ -1,0 +1,51 @@
+# Stage 1 QLoRA SFT — lightweight variant for fast iteration on Kaggle T4.
+#
+# Base model swapped to Qwen2.5-Coder-1.5B-Instruct (vs 3B in sft_t4.yaml):
+#   * 4-bit NF4 weights ~= 0.9 GB (vs ~1.9 GB); activations at batch 4 /
+#     seq 1280 with checkpointing ~= 1-1.5 GB. Estimated total ~3-4 GB of
+#     the 16 GB T4 budget, so batch 4 + accum 4 keeps the effective
+#     batch at 16 sequences with plenty of headroom.
+#   * Roughly 2x faster per step than the 3B: 2 epochs over ~7k Spider
+#     train rows should land around 1-2 GPU-hours (estimate — watch the
+#     trainer's it/s log and extrapolate from your first 20 steps).
+model:
+  base_model: "${SQLPILOT_BASE_MODEL:-Qwen/Qwen2.5-Coder-1.5B-Instruct}"
+  attn_implementation: sdpa
+  use_cache: false
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_compute_dtype: float16
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: all-linear
+  bias: none
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: outputs/sft-1p5b-t4
+  max_seq_length: 1280
+  num_train_epochs: 2.0
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 0.0002
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.05
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  optim: paged_adamw_8bit
+  fp16: true
+  bf16: false
+  gradient_checkpointing: true
+  logging_steps: 10
+  save_steps: 150
+  save_total_limit: 3
+  report_to: none
+  seed: 13
+  packing: false
+  completion_only_loss: true

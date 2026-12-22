@@ -138,6 +138,24 @@ table here (numbers must come from `eval_outputs/*_summary.json`).
 
 Difficulty breakdowns (easy/medium/hard/extra) are in each summary JSON.
 
+## Fastest path: train the 1.5B model on Kaggle (single script)
+
+For a first real fine-tune with minimal compute, use the lightweight script
+and config pair:
+
+- **Model:** `Qwen/Qwen2.5-Coder-1.5B-Instruct` — half the 3B config's
+  weights (~0.9 GB in 4-bit), ~3–4 GB VRAM total on a T4, roughly 2× faster
+  per step. Estimated **~1–2 GPU-hours** for 2 epochs over Spider train
+  (estimate — extrapolate from the trainer's it/s log). Swap to the 3B with
+  `SQLPILOT_BASE_MODEL=Qwen/Qwen2.5-Coder-3B-Instruct` + `configs/sft_t4.yaml`.
+- **Script:** `kaggle/train_sft_1p5b.py` — one file: finds/clones the repo,
+  installs deps, checks the GPU, builds the db-disjoint splits, trains
+  (`--smoke` for a 32-row rehearsal), and prints next-step commands.
+  Kaggle setup: GPU T4 ×2, Internet ON, attach a Dataset containing the
+  extracted Spider folder, paste the script into a cell, run
+  `!python train_sft_1p5b.py --smoke` then `!python train_sft_1p5b.py`.
+  Save `/kaggle/working/outputs/sft-1p5b-t4` as a private Dataset when done.
+
 ## Kaggle runbook (two sessions — never lose a checkpoint)
 
 Prereqs (once): download Spider from <https://yale-lily.github.io/spider>
