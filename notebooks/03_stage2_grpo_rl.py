@@ -14,8 +14,29 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO_CANDIDATES = [Path("/kaggle/working/SQLPilot"), Path.cwd()]
-REPO = next((p for p in REPO_CANDIDATES if (p / "src" / "sqlpilot").exists()), Path.cwd())
+
+def _find_repo() -> Path:
+    candidates = [Path("/kaggle/working/SQLPilot"), Path.cwd()]
+    input_root = Path("/kaggle/input")
+    if input_root.exists():
+        for hit in sorted(input_root.rglob("train_sft.py")):
+            if hit.parent.name == "training":
+                candidates.append(hit.parents[3])
+    for candidate in candidates:
+        if (candidate / "src" / "sqlpilot").exists():
+            if str(candidate).startswith("/kaggle/input"):
+                # Attached previous-version outputs are read-only: copy to working dir.
+                import shutil
+
+                dest = Path("/kaggle/working/SQLPilot")
+                if not (dest / "src" / "sqlpilot").exists():
+                    shutil.copytree(candidate, dest, dirs_exist_ok=True)
+                return dest
+            return candidate
+    return Path.cwd()
+
+
+REPO = _find_repo()
 WORKING = Path("/kaggle/working") if Path("/kaggle/working").exists() else Path.cwd()
 os.environ["PYTHONPATH"] = str(REPO / "src")  # so subprocess module runs find the package
 os.chdir(REPO)
