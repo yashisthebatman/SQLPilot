@@ -87,8 +87,35 @@ def ensure_package() -> Path:
     return target
 
 
+def extract_spider_zip(zip_path: Path, dest: Path) -> Path | None:
+    """Extract a Spider zip into dest; return the dir holding train.json.
+
+    Kaggle usually unzips dataset uploads itself, but if the archive lands
+    as-is this saves the run. Returns None if the zip is not Spider-shaped.
+    """
+    import zipfile
+
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        has_train = any(name.endswith("train.json") for name in names)
+        has_databases = any("/databases/" in name for name in names)
+        if not (has_train and has_databases):
+            return None
+        dest.mkdir(parents=True, exist_ok=True)
+        dest_resolved = dest.resolve()
+        for member in names:
+            target = (dest / member).resolve()
+            if not str(target).startswith(str(dest_resolved)):
+                continue  # zip-slip guard
+            zf.extract(member, dest)
+    for hit in sorted(dest.rglob("train.json")):
+        if (hit.parent / "databases").exists():
+            return hit.parent
+    return None
+
+
 def find_spider_dir() -> Path:
-    """Locate the extracted Spider directory (Kaggle input or local data/)."""
+    """Locate Spider: extracted files first, then a zip to auto-extract."""
     roots = [Path("/kaggle/input"), Path("data/raw"), kaggle_working()]
     for root in roots:
         if root.exists():
@@ -96,11 +123,25 @@ def find_spider_dir() -> Path:
                 if (hit.parent / "databases").exists():
                     print(f"[sqlpilot] Spider found at {hit.parent}")
                     return hit.parent
+    for root in roots:
+        if root.exists():
+            for zip_path in sorted(root.rglob("*.zip")):
+                dest = kaggle_working() / "spider-autoextract" / zip_path.stem
+                try:
+                    found = extract_spider_zip(zip_path, dest)
+                except Exception as exc:  # corrupt/non-zip file: keep searching
+                    print(f"[sqlpilot] skipping {zip_path}: {exc}")
+                    continue
+                if found is not None:
+                    print(f"[sqlpilot] extracted Spider zip {zip_path} -> {found}")
+                    return found
     raise FileNotFoundError(
         "Could not find Spider (train.json + databases/) under /kaggle/input. "
-        "Download https://yale-lily.github.io/spider, unzip, upload the "
-        "extracted folder as a Kaggle Dataset, attach it to this notebook, "
-        "then rerun. (On a local machine, place it at data/raw/spider/.)"
+        "Download it from https://yale-lily.github.io/spider (the 'Spider "
+        "Dataset' Google Drive link; click 'Download anyway'), then either "
+        "upload the zip as a Kaggle Dataset (this script auto-extracts it) "
+        "or unzip it and upload the folder. Attach the dataset and rerun. "
+        "(Locally: place the extracted folder at data/raw/spider/.)"
     )
 
 

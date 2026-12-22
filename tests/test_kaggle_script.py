@@ -56,6 +56,29 @@ def test_latest_checkpoint(tmp_path):
     assert launcher.latest_checkpoint(tmp_path / "empty") is None
 
 
+def test_extract_spider_zip(tmp_path):
+    import zipfile
+
+    zip_path = tmp_path / "spider.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("spider/train.json", "[]")
+        zf.writestr("spider/databases/db1/db1.sqlite", b"fake")
+        zf.writestr("unrelated.txt", "x")
+    found = launcher.extract_spider_zip(zip_path, tmp_path / "out")
+    assert found is not None
+    assert (found / "train.json").exists()
+    assert (found / "databases" / "db1" / "db1.sqlite").exists()
+
+
+def test_extract_spider_zip_rejects_non_spider(tmp_path):
+    import zipfile
+
+    zip_path = tmp_path / "other.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("hello.txt", "hi")
+    assert launcher.extract_spider_zip(zip_path, tmp_path / "out") is None
+
+
 def test_1p5b_config_loads():
     from sqlpilot.config import SFTConfig
 

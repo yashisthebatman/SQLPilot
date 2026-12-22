@@ -165,9 +165,14 @@ and config pair:
 ## Kaggle runbook (two sessions — never lose a checkpoint)
 
 Prereqs (once): download Spider from <https://yale-lily.github.io/spider>
-(`train.json`, `dev.json`, `databases/`), zip the extracted folder, upload
-as a **Kaggle Dataset** named e.g. `spider-sqlite`. Clone/copy this repo
-into `/kaggle/working/SQLPilot`. Enable GPU T4 ×2 + Internet on each session.
+(click **Spider Dataset** → Google Drive → **Download anyway**; you get a
+zip containing `train.json`, `dev.json`, `databases/`). Upload that zip —
+no manual unzipping needed, the Kaggle script and Run-All notebook
+auto-extract it — as a **Kaggle Dataset** (e.g. `spider-sqlite`), then
+attach it via **Add Input**. (Shortcut: search Kaggle Datasets for an
+existing Spider upload and attach that; verify it contains `train.json`
+and `databases/`.) Clone/copy this repo into `/kaggle/working/SQLPilot`.
+Enable GPU T4 ×2 + Internet on each session.
 
 **Session 1 — data + Stage-1 SFT** (`notebooks/01`, then `02`):
 1. Run `01_data_and_baseline.py`: finds Spider under `/kaggle/input`, builds
