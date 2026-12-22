@@ -30,6 +30,17 @@
 - **Schema serialization:** `CREATE TABLE` statements + one sample row per
   table (comment), sized to the ~900-token prompt budget.
 
+## Post-training methods implemented
+
+1. **SFT** (gold supervision) → 2. **RFT** (rejection-sampling FT on
+   self-generated, execution-verified completions) → 3. **GRPO** on the
+   verifier reward → 4. **DPO** on execution-verified chosen/rejected pairs.
+   Inference optionally uses **self-consistency with execution-cluster
+   voting** (sample k, execute all, majority result set wins; `oracle@k`
+   reported as headroom). Honest ceiling: Spider's test-leaderboard top-10
+   (~86%+) uses GPT-4-class models; this card claims only measured
+   held-out dev-split numbers once runs exist — currently all TBD below.
+
 ## Training procedure
 
 | | Stage 1 — SFT | Stage 2 — GRPO |

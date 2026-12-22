@@ -162,6 +162,33 @@ and config pair:
   that passes, falling back to one GPU automatically. Batch 4 is deliberate:
   batch 8 risks a ~6 GB fp32-logits OOM spike that would waste the session.
 
+## Pushing accuracy: RFT, DPO, and self-consistency
+
+An honest note on leaderboards: Spider's test leaderboard top-10 scores
+~86%+ execution accuracy with GPT-4-class models. No 1.5–4B model trained on
+a free T4 credibly reaches that, and this repo won't pretend otherwise. What
+*is* achievable — and is the state of the art for small models — is stacking
+execution-centric post-training methods, each cheap on a T4:
+
+1. **SFT** (Stage 1) — gold supervision, schema-grounded.
+2. **RFT / rejection-sampling FT** — sample k=8 from the SFT policy on train
+   prompts, keep completions whose execution matches gold, continue SFT on
+   the model's *own* correct reasoning modes (`training/generate_rft.py` →
+   `train_sft --init-adapter`). STaR-style self-distillation, no RL infra.
+3. **GRPO** (Stage 2) — policy optimization directly on the verifier reward.
+4. **DPO on hard negatives** — pairs from the same rollout pass (correct vs
+   highest-reward incorrect) (`training/train_dpo.py`), a cheap alternative
+   or sequel to GRPO.
+5. **Self-consistency / MBR decoding at inference** — sample k=5–8, execute
+   every candidate, cluster by result set, answer with the majority cluster
+   (`eval_sql --num-samples 5`). Voting over *answers* beats voting over SQL
+   text; this is the single biggest cheap win in the Spider literature.
+   `oracle@k` in every summary tells you the headroom before voting.
+
+Measure each step on the identical held-out eval split (greedy *and*
+self-consistent decoding) and keep only what actually helps. See
+`notebooks/05_rft_and_dpo.py` for the Kaggle flow.
+
 ## Kaggle runbook (two sessions — never lose a checkpoint)
 
 Prereqs (once): download Spider from <https://yale-lily.github.io/spider>

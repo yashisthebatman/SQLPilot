@@ -76,6 +76,7 @@ def train_sft(
     max_rows: int | None = None,
     per_device_batch_size: int | None = None,
     gradient_accumulation_steps: int | None = None,
+    init_adapter: str | None = None,
 ) -> dict[str, Any]:
     """Run Stage-1 QLoRA SFT and return a small run summary."""
     from peft import prepare_model_for_kbit_training
@@ -105,6 +106,13 @@ def train_sft(
     print(f"[sqlpilot] SFT rows={len(dataset)} base={cfg.model.base_model}")
 
     model = load_model_4bit(cfg.model, cfg.quantization, use_cache=False)
+    if init_adapter:
+        # Continued training (e.g. RFT round): merge the previous adapter
+        # into the base, then attach a fresh LoRA on top via peft_config.
+        from peft import PeftModel
+
+        print(f"[sqlpilot] merging init adapter {init_adapter} before fresh LoRA")
+        model = PeftModel.from_pretrained(model, init_adapter).merge_and_unload()
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     tokenizer = load_tokenizer(cfg.model.base_model)
 
@@ -156,6 +164,7 @@ def train_sft(
         "output_dir": str(out_dir),
         "peak_vram_gb": peak_vram_gb(),
         "include_reasoning": include_reasoning,
+        "init_adapter": init_adapter,
     }
     if _is_main_process():
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -172,6 +181,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--resume-from", default=None, help="Checkpoint dir to resume from")
     parser.add_argument("--base-model", default=None, help="Override config base model")
+    parser.add_argument(
+        "--init-adapter", default=None,
+        help="Merge this adapter into the base first, then train a fresh LoRA (RFT rounds)",
+    )
     parser.add_argument("--max-rows", type=int, default=None, help="Debug: train on first N rows")
     parser.add_argument(
         "--per-device-batch-size", type=int, default=None, help="Override config batch size"
@@ -196,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
         max_rows=args.max_rows,
         per_device_batch_size=args.per_device_batch_size,
         gradient_accumulation_steps=args.grad_accum_steps,
+        init_adapter=args.init_adapter,
     )
 
 

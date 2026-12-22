@@ -1,0 +1,49 @@
+# Stage 3 (optional) — DPO on execution-verified preference pairs.
+#
+# Pairs come from generate_rft.py: chosen = self-generated completion whose
+# execution result matches gold; rejected = the highest-reward *incorrect*
+# completion for the same prompt (valid-looking SQL, wrong result or
+# hallucinated schema). DPO against the SFT/RFT policy (reference = merged
+# init adapter, frozen) pushes probability mass from hard negatives to
+# verified-correct SQL. Runs in well under an hour on one T4 for ~2-5k pairs.
+model:
+  base_model: "${SQLPILOT_BASE_MODEL:-Qwen/Qwen2.5-Coder-1.5B-Instruct}"
+  sft_adapter_path: ""                # policy to start from (merged as reference)
+  attn_implementation: sdpa
+  use_cache: false
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_compute_dtype: float16
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: all-linear
+  bias: none
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: outputs/dpo-t4
+  beta: 0.1
+  learning_rate: 0.00001
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.1
+  num_train_epochs: 1.0
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 4
+  max_length: 1280
+  max_prompt_length: 1024
+  max_completion_length: 256
+  optim: paged_adamw_8bit
+  fp16: true
+  bf16: false
+  gradient_checkpointing: true
+  logging_steps: 10
+  save_steps: 100
+  save_total_limit: 2
+  report_to: none
+  seed: 13
