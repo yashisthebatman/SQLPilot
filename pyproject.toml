@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sqlpilot"
+version = "0.1.0"
+description = "Text-to-SQL small language model: QLoRA SFT + execution-guided GRPO, tuned for Kaggle's free T4 tier"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "yashisthebatman" }]
+
+# Core deps stay deliberately tiny: the verifier and data pipeline must run
+# anywhere (CI, a laptop, a CPU-only Kaggle session) without torch installed.
+dependencies = [
+    "sqlglot>=25.0",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+train = [
+    "torch>=2.2",
+    "transformers>=4.44",
+    "peft>=0.12",
+    "trl>=0.12",
+    "datasets>=2.21",
+    "accelerate>=0.33",
+    "bitsandbytes>=0.43",
+]
+serve = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.0",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+sqlpilot-prepare = "sqlpilot.data.prepare_dataset:main"
+sqlpilot-sft = "sqlpilot.training.train_sft:main"
+sqlpilot-grpo = "sqlpilot.training.train_grpo:main"
+sqlpilot-eval = "sqlpilot.evaluation.eval_sql:main"
+sqlpilot-compare = "sqlpilot.evaluation.compare_runs:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

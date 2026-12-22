@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Local data (Spider/BIRD downloads are several GB and license-gated)
+data/raw/
+data/processed/*.jsonl
+data/processed/*.sqlite
+
+# Training artefacts — checkpoints live on Kaggle / in Kaggle Datasets, not git
+outputs/
+wandb/
+**/adapter_model.safetensors
+**/optimizer.pt
+**/scheduler.pt
+
+# Generated predictions (keep the directory, not the dumps)
+eval_outputs/*.jsonl
+eval_outputs/*.json
+!eval_outputs/.gitkeep
+
+.env
+*.log

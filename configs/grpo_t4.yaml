@@ -1,0 +1,60 @@
+# Stage 2 — execution-guided GRPO on a single 16 GB T4.
+#
+# Memory differs from SFT: GRPO keeps BOTH the policy and a frozen reference
+# copy of the SFT model (for the KL term) in 4-bit (~1.9 GB each), plus KV
+# cache for in-flight generations. At max_prompt 900 + max_completion 256
+# and generation batch 8, KV cache is roughly 1-2 GB. Estimated total:
+# ~7-10 GB. vLLM colocate generation is OFF by default: it competes for the
+# same 16 GB and TRL's HF-generate fallback is slower but reliable on T4.
+model:
+  base_model: "${SQLPILOT_BASE_MODEL:-Qwen/Qwen2.5-Coder-3B-Instruct}"
+  sft_adapter_path: ""                # e.g. outputs/sft-t4  (merged at GRPO start)
+  attn_implementation: sdpa
+  use_cache: true
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_compute_dtype: float16
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: all-linear
+  bias: none
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: outputs/grpo-t4
+  num_generations: 4                  # rollouts per prompt; try 6 only with headroom
+  max_prompt_length: 900
+  max_completion_length: 256
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8      # generation batch = 8 completions = 2 prompts/step
+  learning_rate: 0.000005             # 40x lower than SFT: prevents policy collapse
+  lr_scheduler_type: constant_with_warmup
+  warmup_ratio: 0.05
+  beta: 0.04                          # KL penalty against the SFT reference policy
+  temperature: 0.8
+  top_p: 0.95
+  epsilon: 0.2
+  loss_type: std
+  max_steps: -1
+  logging_steps: 1
+  save_steps: 50
+  save_total_limit: 3
+  fp16: true
+  bf16: false
+  gradient_checkpointing: true
+  optim: paged_adamw_8bit
+  report_to: none
+  seed: 13
+  use_vllm: false
+  rollout_log_path: eval_outputs/grpo_rollouts_sample.jsonl
+  reward_log_path: eval_outputs/grpo_reward_telemetry.jsonl
+
+verifier:
+  timeout_s: 2.0
+  max_rows: 1000
