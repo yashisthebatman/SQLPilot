@@ -6,43 +6,56 @@ two-stage post-training pipeline:
 1. **Stage 1 — cold-start QLoRA SFT** (4-bit NF4) on Spider, with strict
    `<reasoning>…</reasoning><sql>…</sql>` output formatting.
 2. **Stage 2 — execution-guided GRPO** where the reward comes from a
-   deterministic, sandboxed, read-only SQLite verifier — not from a judge model.
+   deterministic, sandboxed, read-only SQLite verifier — not a judge model.
 
 Everything is sized for **Kaggle's free tier: 2× NVIDIA T4 (16 GB VRAM each),
 ~30 GPU-hours/week, 12 h/session**. No A100/H100 assumptions anywhere.
 
-> **Status:** code-complete and unit-tested locally (CPU). No training run has
-> been executed yet — benchmark numbers in this README are placeholders marked
-> `TBD (not yet measured)` until a real Kaggle run produces them. See
-> `MODEL_CARD.md` for the same policy.
+> **Status:** code-complete and unit-tested locally (CPU, 94 tests passing).
+> **No training run has been executed yet** — every number below is marked
+> `TBD (not yet measured)` until a real Kaggle run produces
+> `eval_outputs/*_summary.json`. See `MODEL_CARD.md`.
 
 ## Why a 3B specialist?
 
-Frontier APIs answer Text-to-SQL well but cost per-token and need network +
-data leaves your VPC. A 2–4B open-weights coder model fine-tuned with
-execution feedback can approach them on multi-table joins/aggregations at a
-fraction of the latency and VRAM, and can be served on a single commodity GPU.
+Frontier APIs answer Text-to-SQL well but cost per token, need network, and
+send your schema (and questions) to a third party. A 2–4B open-weights coder
+model fine-tuned with execution feedback can approach them on multi-table
+joins/aggregations at a fraction of the latency and VRAM, served from a
+single commodity GPU inside your VPC.
+
+## The four engineering problems this repo solves
+
+1. **Small-model precision** — a 3B base (`Qwen/Qwen2.5-Coder-3B-Instruct`
+   default; `Qwen/Qwen3.5-4B` / `Phi-4-mini-instruct` via
+   `SQLPILOT_BASE_MODEL`) post-trained with execution feedback, measured
+   against its own zero-shot baseline on identical splits.
+2. **Schema hallucinations** — SFT data is schema-grounded by construction,
+   and GRPO pays +0.15 only when *every* referenced table/column exists in
+   the live database (scope-aware AST check, `src/sqlpilot/verifier/`).
+3. **Deterministic safe RL reward** — sandboxed SQLite: read-only URI,
+   `PRAGMA query_only`, authorizer allowlist, AST gate rejecting all
+   non-SELECT statements, 2 s progress-handler timeout, 1000-row cap.
+4. **T4 survival** — fp16 (Turing has no bf16 tensor cores), SDPA attention
+   (no FlashAttention-2 below sm80), NF4 double-quant, paged 8-bit AdamW,
+   gradient checkpointing, resumable checkpoints across Kaggle sessions.
 
 ## T4 VRAM budget (the math behind the configs)
-
-Turing (sm75) constraints: **fp16 only** (no bf16 tensor cores) and no
-FlashAttention-2 (needs sm80+) → `attn_implementation="sdpa"` everywhere.
 
 | Item | Stage 1 SFT | Stage 2 GRPO |
 |---|---|---|
 | Base weights, 3B in 4-bit NF4 (+ scales) | ~1.9 GB | ~1.9 GB policy |
 | Frozen reference model (KL anchor) | — | ~1.9 GB |
-| LoRA params (r=16, all-linear, ~1–3% of base) + grads | ~0.3 GB | ~0.3 GB |
-| `paged_adamw_8bit` optimizer state (2× int8/param) | ~0.2 GB | ~0.2 GB |
-| Activations (seq ≤1280, batch 2, grad checkpointing) | ~1.5–2.5 GB | ~1–1.5 GB |
+| LoRA params (r=16, all-linear) + grads | ~0.3 GB | ~0.3 GB |
+| `paged_adamw_8bit` optimizer state | ~0.2 GB | ~0.2 GB |
+| Activations (seq ≤1280, checkpointing) | ~1.5–2.5 GB | ~1–1.5 GB |
 | KV cache for rollouts (gen batch 8 × ~1150 tok) | — | ~1–2 GB |
 | CUDA context / fragmentation headroom | ~1 GB | ~1 GB |
 | **Estimated total** | **~5–7 GB of 16 GB** | **~7–10 GB of 16 GB** |
 
-These are estimates from parameter counts, not measurements; the eval harness
-records *measured* peak VRAM (`torch.cuda.max_memory_allocated`) for every run.
-The headroom is deliberate: it absorbs fragmentation and lets you raise
-`num_generations` 4→6 or SFT batch 2→4 if `nvidia-smi` shows room.
+Estimates from parameter counts; the eval harness records *measured* peak
+VRAM. Headroom is deliberate — raise SFT batch 2→4 or GRPO rollouts 4→6 only
+if `nvidia-smi` shows room.
 
 ## Pipeline
 
@@ -77,25 +90,112 @@ configs/            T4 hyperparameters (sft_t4.yaml, grpo_t4.yaml)
 src/sqlpilot/
   config.py         typed YAML config loading (+ env-var model override)
   data/             Spider prep, db_id-disjoint splits, DDL serializer, prompts
-  verifier/         sandboxed SQLite executor, sqlglot AST checks, comparator, rewards
-  training/         train_sft.py · train_grpo.py · merge_and_quant.py
-  evaluation/       eval_sql.py · compare_runs.py
+  verifier/         sandbox · ast_checks · comparator · rewards
+  training/         common · train_sft · train_grpo · merge_and_quant
+  evaluation/       eval_sql · compare_runs
   serving/          app.py (FastAPI demo endpoint)
 notebooks/          Kaggle-ready cell scripts (# %%), run in order 01→04
-tests/              pytest suite for verifier, data pipeline, config
+tests/              pytest suite (verifier, data, config, training, eval, serving)
+MODEL_CARD.md       model card with honest TBD metrics
 ```
 
-## Quickstart (local, CPU-only — runs the test suite)
+Note: modules live under the `sqlpilot` package (`src/sqlpilot/…`) rather
+than flat under `src/` — same files, import-safe names.
+
+## Local development (CPU-only, no GPU needed for the verifier/data/tests)
 
 ```bash
-pip install -e ".[dev]"
-pytest                      # verifier + data + config tests, no GPU needed
-ruff check src tests
+pip install -e ".[dev,serve]"
+pytest            # 94 tests: sandbox, AST grounding, comparator, rewards, splits
+ruff check src tests notebooks
 ```
 
-Training needs a GPU; see the **Kaggle runbook** below (added with the final
-docs pass) and `notebooks/01…04`.
+Training extras (`pip install -e ".[train]"`) are only needed on the GPU
+machine; training modules import lazily so everything above works without
+torch/peft/trl installed.
+
+Serving demo (validation works with no model loaded):
+
+```bash
+SQLPILOT_MODEL_PATH=outputs/merged-best-fp16 \
+  uvicorn sqlpilot.serving.app:app --port 8000
+curl localhost:8000/validate -X POST -H 'content-type: application/json' \
+  -d '{"sql":"SELECT nickname FROM users","schema":{"users":["user_id","name"]}}'
+```
+
+## Benchmarks
+
+All checkpoints scored on the **identical** fixed eval split by the same
+verifier. **Not yet measured** — run notebook 04, then paste the generated
+table here (numbers must come from `eval_outputs/*_summary.json`).
+
+| Run | n | Exec accuracy % | Valid SQL % | Hallucination % | Avg latency ms | Peak VRAM GB |
+|---|---|---|---|---|---|---|
+| Base (zero-shot) | TBD | TBD (not yet measured) | TBD | TBD | TBD | TBD |
+| Stage 1: QLoRA SFT | TBD | TBD (not yet measured) | TBD | TBD | TBD | TBD |
+| Stage 2: SFT + GRPO | TBD | TBD (not yet measured) | TBD | TBD | TBD | TBD |
+| 4-bit export | TBD | TBD (not yet measured) | TBD | TBD | TBD | TBD |
+
+Difficulty breakdowns (easy/medium/hard/extra) are in each summary JSON.
+
+## Kaggle runbook (two sessions — never lose a checkpoint)
+
+Prereqs (once): download Spider from <https://yale-lily.github.io/spider>
+(`train.json`, `dev.json`, `databases/`), zip the extracted folder, upload
+as a **Kaggle Dataset** named e.g. `spider-sqlite`. Clone/copy this repo
+into `/kaggle/working/SQLPilot`. Enable GPU T4 ×2 + Internet on each session.
+
+**Session 1 — data + Stage-1 SFT** (`notebooks/01`, then `02`):
+1. Run `01_data_and_baseline.py`: finds Spider under `/kaggle/input`, builds
+   `data/processed/{train,val,eval}.jsonl` + `splits.json` (asserts zero
+   `db_id` overlap). Set `SMOKE=True` first pass in notebook 02 (32 rows).
+2. Full SFT: `python -m sqlpilot.training.train_sft --config configs/sft_t4.yaml --data <train.jsonl> --output-dir outputs/sft-t4`.
+   Checkpoints save every 200 steps; resume with `--resume-from outputs/sft-t4/checkpoint-N`.
+3. **Before ending the session:** in the Kaggle UI, add
+   `/kaggle/working/outputs/sft-t4` (and `data/processed`) as a private
+   Kaggle Dataset output. This is your insurance against the 12 h limit.
+
+**Session 2 — Stage-2 GRPO** (`notebooks/03`):
+1. Attach the Session-1 output dataset + Spider dataset.
+2. Smoke run (`SMOKE=True`, 8 prompts), then inspect
+   `eval_outputs/grpo_rollouts_sample.jsonl` — completions + per-component
+   rewards. Watch `grpo_reward_telemetry.jsonl`: per-call reward std near
+   zero for many steps = no learnable signal on those prompts.
+3. Full run with `--sft-adapter <mounted sft-t4> --db-root <Spider>/databases`;
+   checkpoints every 50 steps to `outputs/grpo-t4`. Save as a Dataset again.
+
+**Session 3 (short) — eval + export** (`notebooks/04`):
+1. `eval_sql.py` for base / SFT / GRPO on the same `eval.jsonl`.
+2. `compare_runs.py` → `eval_outputs/benchmark_table.md`; paste into README
+   + `MODEL_CARD.md`, replacing every `TBD`.
+3. `merge_and_quant.py --adapter <best> --output-dir outputs/merged-best-fp16`
+   (add `--quantize awq` with `pip install autoawq`, or `--quantize gguf
+   --llama-cpp-dir <llama.cpp checkout>` for the 4-bit artifacts).
+4. Serve: `SQLPILOT_MODEL_PATH=outputs/merged-best-fp16 uvicorn sqlpilot.serving.app:app`.
+
+Weekly budget check: SFT 3 epochs ≈ a few GPU-hours on one T4; GRPO is the
+long pole (HF generation, no vLLM on T4 by design) — cap with
+`--max-prompts` and `max_steps` in `configs/grpo_t4.yaml` to fit ~30 h/week,
+and lean on checkpoint resume instead of heroic single sessions.
+
+## Design choices worth knowing
+
+- **Reward** (`verifier/rewards.py`): +0.15 format, +0.20 parse/read-only,
+  +0.15 schema grounding, +1.00 exact execution match, −0.50
+  destructive/timeout, −0.10 prose outside tags, −0.10 over-length.
+  `reward_breakdown()` exposes each component — watch for a model farming
+  format points with valid-but-wrong SQL.
+- **Comparator**: column names ignored; floats at 1e-4; ordered comparison
+  iff gold has top-level `ORDER BY`, else multiset; result sets capped at
+  1000 rows (documented limitation).
+- **Reasoning targets** are deterministic AST summaries of gold SQL
+  (Spider has no rationales) — reproducible, and removable via
+  `--no-reasoning` for latency.
+- **TRL version drift** is absorbed by filtering config kwargs against the
+  installed signatures (`training/common.py`), since TRL renames fields
+  (`max_seq_length`→`max_length`, `tokenizer`→`processing_class`).
 
 ## License
 
-MIT (see `pyproject.toml`). Spider/BIRD data remain under their own licenses.
+MIT (see `pyproject.toml`). Spider/BIRD data and base-model weights remain
+under their own licenses — check before redistributing artifacts.

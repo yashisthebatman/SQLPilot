@@ -17,6 +17,7 @@ REPO = next((p for p in REPO_CANDIDATES if (p / "src" / "sqlpilot").exists()), P
 WORKING = Path("/kaggle/working") if Path("/kaggle/working").exists() else Path.cwd()
 os.chdir(REPO)
 sys.path.insert(0, str(REPO / "src"))
+os.environ["PYTHONPATH"] = str(REPO / "src")  # so subprocess module runs find the package
 print("repo:", REPO)
 
 # %%

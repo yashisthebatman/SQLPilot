@@ -17,6 +17,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
@@ -215,7 +216,7 @@ def _depth(node: exp.Expression, parents: dict[int, exp.Expression | None]) -> i
 
 def validate_against_schema(
     parsed: ParseResult,
-    schema: dict[str, set[str]],
+    schema: dict[str, Any],
 ) -> SchemaCheckResult:
     """Flag every table/column identifier that does not exist in ``schema``.
 
