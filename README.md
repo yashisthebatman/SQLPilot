@@ -155,6 +155,12 @@ and config pair:
   extracted Spider folder, paste the script into a cell, run
   `!python train_sft_1p5b.py --smoke` then `!python train_sft_1p5b.py`.
   Save `/kaggle/working/outputs/sft-1p5b-t4` as a private Dataset when done.
+- **Run-All notebook:** `notebooks/kaggle_sft_runall.ipynb` — upload it,
+  attach Spider, Internet ON, then **Run All** or **Save & Run All** (keeps
+  running in the background; outputs persist in the saved version). It
+  smoke-tests 2-GPU distributed training first and only uses both T4s if
+  that passes, falling back to one GPU automatically. Batch 4 is deliberate:
+  batch 8 risks a ~6 GB fp32-logits OOM spike that would waste the session.
 
 ## Kaggle runbook (two sessions — never lose a checkpoint)
 

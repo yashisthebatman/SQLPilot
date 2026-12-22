@@ -1,33 +1,42 @@
 """Train SQLPilot Stage-1 SFT on Kaggle's free T4 tier — one script, start to finish.
 
 Model choice: Qwen/Qwen2.5-Coder-1.5B-Instruct (the compute-light default).
-Half the weights of the 3B config, ~3-4 GB VRAM in 4-bit QLoRA, and roughly
-2x faster per step — a 2-epoch run over Spider train should take ~1-2
-GPU-hours (estimate; read the trainer's it/s and extrapolate). That leaves
-most of the ~30 GPU-hours/week for eval and the GRPO stage. Swap models with
-SQLPILOT_BASE_MODEL (e.g. Qwen/Qwen2.5-Coder-3B-Instruct for the full config
-in configs/sft_t4.yaml).
+Half the weights of the 3B config, ~3-4 GB VRAM in 4-bit QLoRA at batch 4,
+and roughly 2x faster per step — a 2-epoch run over Spider train should take
+~1-2 GPU-hours on one T4, less with both (estimate; read the trainer's it/s
+and extrapolate). Swap models with SQLPILOT_BASE_MODEL or --base-model.
+
+GPU strategy (built for one-shot Save & Run All execution):
+  * Batch 4/seq 1280 on purpose: at batch 8 the fp32 logits spike alone
+    (~6 GB) risks an OOM that wastes the session. Batch 4 peaks ~7-8 GB —
+    fast, with a wide safety margin under 16 GB.
+  * If 2 GPUs are visible, the script first smoke-tests distributed training
+    (torchrun, 16 rows). If that passes, the full run uses both GPUs
+    (grad-accum halved so the effective batch stays 16). If anything in the
+    distributed path fails, it automatically falls back to single-GPU.
+    --no-ddp forces single-GPU from the start.
 
 Kaggle setup (5 minutes):
-  1. Create a Notebook. Accelerator: GPU T4 x2 (this script uses one GPU).
-     Internet: ON (needed for pip + the HF model download; turn it off
-     afterwards if you like).
+  1. Create a Notebook. Accelerator: GPU T4 x2. Internet: ON (needed for
+     pip + the HF model download; the setting is saved with the notebook).
   2. Add Input: a Kaggle Dataset containing the extracted official Spider
      download (train.json, dev.json, databases/<db_id>/<db_id>.sqlite) —
      https://yale-lily.github.io/spider (zip it up and upload as a Dataset).
-  3. Copy this file's contents into a notebook cell (or upload the repo and
-     run the file), then run it. Smoke-test first:
+  3. Either paste this file into a cell and run it, upload the repo, or use
+     notebooks/kaggle_sft_runall.ipynb and hit Run All / Save & Run All.
+     Smoke-test first when watching:
 
          !python train_sft_1p5b.py --smoke
 
-     then the real run:
+     then the real (long) run, which Save & Run All keeps alive in the
+     background after you close the tab:
 
          !python train_sft_1p5b.py
 
-  4. When it finishes, save /kaggle/working/outputs/sft-1p5b-t4 as a private
-     Kaggle Dataset (Data tab -> "Add outputs as dataset"). That adapter is
-     your Stage-2 (GRPO) starting point and survives the 12h session limit;
-     resume an interrupted run with --resume-from <checkpoint-dir>.
+  4. Outputs land in /kaggle/working/outputs/sft-1p5b-t4. With Save & Run
+     All the version output persists after the run — add it as a private
+     Kaggle Dataset before starting Stage 2 (GRPO). An interrupted run can
+     resume from its last checkpoint with --resume-from <checkpoint-dir>.
 
 The script reuses the tested sqlpilot modules (data prep + QLoRA SFT); it
 clones the public repo into /kaggle/working if the package isn't present.
@@ -44,6 +53,7 @@ from pathlib import Path
 
 REPO_URL = "https://github.com/yashisthebatman/SQLPilot.git"
 DEFAULT_BASE_MODEL = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+CONFIG_ACCUM = 4  # configs/sft_t4_1p5b.yaml gradient_accumulation_steps
 
 
 def kaggle_working() -> Path:
@@ -57,6 +67,13 @@ def ensure_package() -> Path:
         Path.cwd(),
         Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd(),
     ]
+    input_root = Path("/kaggle/input")
+    if input_root.exists():  # repo uploaded as a Kaggle Dataset
+        for hit in sorted(input_root.rglob("train_sft_1p5b.py")):
+            candidates.append(hit.parent.parent)
+        for hit in sorted(input_root.rglob("train_sft.py")):
+            if hit.parent.name == "training":
+                candidates.append(hit.parents[3])
     for candidate in candidates:
         if (candidate / "src" / "sqlpilot" / "training" / "train_sft.py").exists():
             sys.path.insert(0, str(candidate / "src"))
@@ -98,13 +115,12 @@ def install_training_deps() -> None:
         "sqlglot>=25",
         "PyYAML>=6",
     ]
-    print("[sqlpilot] installing training dependencies (first run only)...")
-    subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-q", *packages], check=True
-    )
+    print("[sqlpilot] installing training dependencies (idempotent)...")
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", *packages], check=True)
 
 
-def check_gpu() -> None:
+def check_gpus() -> int:
+    """Print GPU info and return the visible CUDA device count."""
     import torch
 
     if not torch.cuda.is_available():
@@ -112,13 +128,66 @@ def check_gpu() -> None:
             "No CUDA GPU visible. Enable Accelerator -> GPU T4 x2 in the "
             "Kaggle notebook settings and restart the runtime."
         )
-    name = torch.cuda.get_device_name(0)
-    capability = torch.cuda.get_device_capability(0)
-    print(f"[sqlpilot] GPU: {name} | compute capability {capability} | torch {torch.__version__}")
-    if capability < (8, 0):
-        print("[sqlpilot] Pre-Ampere GPU (T4/Turing): fp16 + sdpa per config. Good.")
+    count = torch.cuda.device_count()
+    for i in range(count):
+        print(f"[sqlpilot] GPU {i}: {torch.cuda.get_device_name(i)} "
+              f"| capability {torch.cuda.get_device_capability(i)}")
+    print(f"[sqlpilot] torch {torch.__version__} | {count} GPU(s) visible")
+    return count
+
+
+def _env(repo: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo / "src")
+    env["TOKENIZERS_PARALLELISM"] = "false"
+    return env
+
+
+def build_train_command(
+    repo: Path,
+    config_path: Path,
+    data_path: Path,
+    output_dir: Path,
+    base_model: str,
+    max_rows: int | None = None,
+    resume_from: str | None = None,
+    grad_accum: int | None = None,
+    ddp_nproc: int | None = None,
+) -> list[str]:
+    """Command to launch train_sft, optionally distributed via torchrun."""
+    if ddp_nproc and ddp_nproc > 1:
+        cmd = [
+            sys.executable, "-m", "torch.distributed.run",
+            f"--nproc_per_node={ddp_nproc}", "--master_port=29511",
+            "-m", "sqlpilot.training.train_sft",
+        ]
     else:
-        print("[sqlpilot] Modern GPU detected: fp16 config still works; bf16 possible if desired.")
+        cmd = [sys.executable, "-m", "sqlpilot.training.train_sft"]
+    cmd += [
+        "--config", str(config_path),
+        "--data", str(data_path),
+        "--output-dir", str(output_dir),
+        "--base-model", base_model,
+    ]
+    if max_rows is not None:
+        cmd += ["--max-rows", str(max_rows)]
+    if resume_from:
+        cmd += ["--resume-from", str(resume_from)]
+    if grad_accum is not None:
+        cmd += ["--grad-accum-steps", str(grad_accum)]
+    return cmd
+
+
+def run_command(cmd: list[str], repo: Path, label: str) -> int:
+    print(f"[sqlpilot] {label}: {' '.join(cmd)}", flush=True)
+    completed = subprocess.run(cmd, cwd=repo, env=_env(repo), check=False)
+    print(f"[sqlpilot] {label} exited with code {completed.returncode}", flush=True)
+    return completed.returncode
+
+
+def latest_checkpoint(output_dir: Path) -> Path | None:
+    checkpoints = sorted(output_dir.glob("checkpoint-*"))
+    return checkpoints[-1] if checkpoints else None
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -127,32 +196,29 @@ def main(argv: list[str] | None = None) -> None:
         "--smoke", action="store_true", help="Train on 32 rows to validate the loop"
     )
     parser.add_argument(
-        "--base-model",
-        default=None,
+        "--base-model", default=None,
         help=f"Override base model (default {DEFAULT_BASE_MODEL})",
     )
     parser.add_argument(
         "--resume-from", default=None, help="Checkpoint dir to resume training from"
     )
     parser.add_argument(
-        "--force-prepare",
-        action="store_true",
-        help="Rebuild data splits even if cached",
+        "--force-prepare", action="store_true", help="Rebuild data splits even if cached"
     )
     parser.add_argument(
-        "--eval-after",
-        type=int,
-        default=0,
+        "--no-ddp", action="store_true", help="Force single-GPU (skip 2-GPU auto mode)"
+    )
+    parser.add_argument(
+        "--eval-after", type=int, default=0,
         help="If >0, eval the result on N eval rows after training (0 = skip)",
     )
     args = parser.parse_args(argv)
 
     repo = ensure_package()
     install_training_deps()
-    check_gpu()
+    n_gpu = check_gpus()
 
     from sqlpilot.data.prepare_dataset import prepare
-    from sqlpilot.training.train_sft import train_sft
 
     spider_dir = find_spider_dir()
     work = kaggle_working()
@@ -178,56 +244,83 @@ def main(argv: list[str] | None = None) -> None:
     base_model = args.base_model or os.environ.get("SQLPILOT_BASE_MODEL", DEFAULT_BASE_MODEL)
     config_path = repo / "configs" / "sft_t4_1p5b.yaml"
     output_dir = work / "outputs" / ("sft-1p5b-smoke" if args.smoke else "sft-1p5b-t4")
+    ddp_grad_accum = max(1, CONFIG_ACCUM // n_gpu) if n_gpu > 1 else None
+    want_ddp = n_gpu > 1 and not args.no_ddp
 
-    print(f"[sqlpilot] Stage-1 SFT: base={base_model} config={config_path}")
-    print(f"[sqlpilot] output={output_dir} smoke={args.smoke}")
-    start = time.time()
-    summary = train_sft(
-        config_path=config_path,
-        data_path=train_jsonl,
-        output_dir=output_dir,
-        resume_from=args.resume_from,
-        base_model_override=base_model,
-        include_reasoning=True,
-        max_rows=32 if args.smoke else None,
+    use_ddp = False
+    if want_ddp and not args.smoke:
+        # Preflight: prove the distributed path works on 16 rows before the
+        # long run commits hours to it. Any failure -> single GPU, no loss.
+        smoke_out = work / "outputs" / "ddp-smoke"
+        preflight = build_train_command(
+            repo, config_path, train_jsonl, smoke_out, base_model,
+            max_rows=16, grad_accum=ddp_grad_accum, ddp_nproc=n_gpu,
+        )
+        if run_command(preflight, repo, "DDP preflight (16 rows)") == 0:
+            use_ddp = True
+            print(f"[sqlpilot] DDP preflight passed: full run will use {n_gpu} GPUs")
+        else:
+            print("[sqlpilot] DDP preflight failed; falling back to single GPU")
+    elif want_ddp and args.smoke:
+        use_ddp = True  # smoke run itself tests the distributed path
+
+    max_rows = 32 if args.smoke else None
+    print(
+        f"[sqlpilot] Stage-1 SFT: base={base_model} gpus={n_gpu} ddp={use_ddp} "
+        f"smoke={args.smoke} output={output_dir}"
     )
-    elapsed = time.time() - start
-    print(f"[sqlpilot] training finished in {elapsed / 60:.1f} min: {summary}")
+    start = time.time()
+    cmd = build_train_command(
+        repo, config_path, train_jsonl, output_dir, base_model,
+        max_rows=max_rows, resume_from=args.resume_from,
+        grad_accum=ddp_grad_accum if use_ddp else None,
+        ddp_nproc=n_gpu if use_ddp else None,
+    )
+    rc = run_command(cmd, repo, "Stage-1 SFT training")
+    if rc != 0 and use_ddp:
+        # One automatic retry on a single GPU, resuming from the latest
+        # checkpoint if the distributed run got far enough to save one.
+        resume = args.resume_from or latest_checkpoint(output_dir)
+        print(f"[sqlpilot] distributed run failed; retrying single-GPU (resume={resume})")
+        cmd = build_train_command(
+            repo, config_path, train_jsonl, output_dir, base_model,
+            max_rows=max_rows, resume_from=str(resume) if resume else None,
+        )
+        rc = run_command(cmd, repo, "Stage-1 SFT training (single-GPU retry)")
+        use_ddp = False
+    if rc != 0:
+        raise SystemExit(
+            f"Training failed with exit code {rc}. See the log above; "
+            "common causes: no Internet for the model download, Spider not "
+            "attached, or OOM (rerun with --no-ddp / smaller batch in config)."
+        )
+    print(f"[sqlpilot] training finished in {(time.time() - start) / 60:.1f} min (ddp={use_ddp})")
 
     if args.eval_after > 0 and not args.smoke:
-        from sqlpilot.evaluation.eval_sql import build_generator, run_evaluation, summarize
-        from sqlpilot.training.common import index_databases, resolve_db_path
-        from sqlpilot.training.train_sft import load_records
-
-        eval_records = load_records(data_dir / "eval.jsonl")[: args.eval_after]
-        db_index = index_databases(spider_dir / "databases")
-        generate_batch, _stats = build_generator(base_model, adapter=str(output_dir))
-        predictions, _wall = run_evaluation(
-            eval_records,
-            generate_batch,
-            resolve_db=lambda r: resolve_db_path(r, db_index),
-            batch_size=8,
-        )
-        print("[sqlpilot] eval summary (first N eval rows):")
-        print(summarize(predictions))
+        eval_out = work / "eval_outputs" / "sft_predictions.jsonl"
+        eval_cmd = [
+            sys.executable, "-m", "sqlpilot.evaluation.eval_sql",
+            "--data", str(data_dir / "eval.jsonl"),
+            "--db-root", str(spider_dir / "databases"),
+            "--base-model", base_model,
+            "--adapter", str(output_dir),
+            "--output", str(eval_out),
+            "--summary", str(work / "eval_outputs" / "sft_summary.json"),
+            "--limit", str(args.eval_after),
+        ]
+        run_command(eval_cmd, repo, "Post-training eval (non-fatal)")
 
     print()
     print("=" * 72)
-    print(f"Adapter saved to: {output_dir}")
+    print(f"Adapter saved to: {output_dir} (ddp={use_ddp})")
     print("Next steps:")
-    print("  1. In the Kaggle UI, save that folder as a private Dataset")
-    print("     (Data tab -> add outputs as dataset) before ending the session.")
-    print("  2. Stage 2 (GRPO), with the same base model:")
-    print("       SQLPILOT_BASE_MODEL=%s" % base_model)
+    print("  1. Save that folder as a private Kaggle Dataset (Data tab ->")
+    print("     add outputs as dataset) before starting a new session.")
+    print("  2. Stage 2 (GRPO), same base model:")
+    print(f"       SQLPILOT_BASE_MODEL={base_model}")
     print("       python -m sqlpilot.training.train_grpo \\")
-    print("           --data %s --sft-adapter %s \\" % (train_jsonl, output_dir))
-    print("           --db-root %s/databases" % spider_dir)
-    print("  3. Or evaluate first: python -m sqlpilot.evaluation.eval_sql \\")
-    print(
-        "       --data %s --db-root %s/databases --base-model %s \\"
-        % (data_dir / "eval.jsonl", spider_dir, base_model)
-    )
-    print("       --adapter %s --output eval_outputs/sft_predictions.jsonl" % output_dir)
+    print(f"           --data {train_jsonl} --sft-adapter {output_dir} \\")
+    print(f"           --db-root {spider_dir / 'databases'}")
     print("=" * 72)
 
 

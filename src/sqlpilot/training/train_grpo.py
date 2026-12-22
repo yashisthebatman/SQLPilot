@@ -241,7 +241,10 @@ def train_grpo(
     )
     trainer.train(resume_from_checkpoint=resume_from)
     trainer.save_model(str(out_dir))
-    tokenizer.save_pretrained(str(out_dir))
+    import os
+
+    if os.environ.get("RANK", "0") == "0":  # main process only (DDP-safe)
+        tokenizer.save_pretrained(str(out_dir))
 
     summary = {
         "stage": "grpo",
