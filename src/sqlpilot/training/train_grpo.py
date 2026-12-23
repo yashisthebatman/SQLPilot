@@ -232,6 +232,12 @@ def train_grpo(
     trainer_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
     # Hugging Face generate() fallback is the reliable path on T4.
     trainer_kwargs.setdefault("use_vllm", False)
+    # Guard against invalid loss_type values for the installed TRL version
+    # (e.g. "std" raises ValueError inside compute_loss on current TRL).
+    _loss = trainer_kwargs.get("loss_type")
+    if _loss is not None and _loss not in {"grpo", "bnpo", "dr_grpo"}:
+        print(f"[sqlpilot] dropping unsupported GRPO loss_type={_loss!r}; using TRL default")
+        trainer_kwargs.pop("loss_type", None)
 
     grpo_kwargs = filter_kwargs(
         TRLGRPOConfig, {**trainer_kwargs, "output_dir": str(out_dir)}

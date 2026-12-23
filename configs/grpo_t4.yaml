@@ -40,7 +40,7 @@ training:
   temperature: 0.8
   top_p: 0.95
   epsilon: 0.2
-  loss_type: std
+  # loss_type intentionally unset: use installed TRL default ("grpo")
   max_steps: -1
   logging_steps: 1
   save_steps: 50
