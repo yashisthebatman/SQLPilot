@@ -7,7 +7,11 @@ import json
 import pytest
 
 from sqlpilot.training.common import filter_kwargs
-from sqlpilot.training.train_grpo import build_grpo_records, make_reward_function
+from sqlpilot.training.train_grpo import (
+    _ensure_single_gpu_visible,
+    build_grpo_records,
+    make_reward_function,
+)
 from sqlpilot.training.train_sft import build_sft_dataset
 
 RECORD = {
@@ -18,6 +22,22 @@ RECORD = {
     "difficulty": "easy",
     "reasoning": "Query users; filter by user_id.",
 }
+
+
+def test_ensure_single_gpu_visible(monkeypatch):
+    # Regression: GRPOTrainer rejects nn.DataParallel on multi-GPU Kaggle.
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("LOCAL_RANK", raising=False)
+    monkeypatch.delenv("RANK", raising=False)
+    _ensure_single_gpu_visible()
+    import os
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+    # Under torchrun each rank owns its device: leave env untouched.
+    monkeypatch.setenv("RANK", "1")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    _ensure_single_gpu_visible()
+    assert "CUDA_VISIBLE_DEVICES" not in os.environ
 
 
 def test_filter_kwargs_drops_unknown_and_aliases_max_length():

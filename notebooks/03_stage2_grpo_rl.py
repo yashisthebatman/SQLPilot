@@ -113,16 +113,19 @@ assert perfect.total == 1.5
 SMOKE = True
 cmd = [
     sys.executable, "-m", "sqlpilot.training.train_grpo",
-    "--config", "configs/grpo_t4.yaml",
+    "--config", "configs/grpo_t4_1p5b.yaml",
     "--data", str(TRAIN_JSONL),
     "--sft-adapter", str(SFT_ADAPTER),
     "--db-root", str(DB_ROOT),
+    "--base-model", "Qwen/Qwen2.5-Coder-1.5B-Instruct",
     "--output-dir", str(WORKING / "outputs" / ("grpo-smoke" if SMOKE else "grpo-t4")),
 ]
 if SMOKE:
     cmd += ["--max-prompts", "8"]
 print(" ".join(cmd))
-subprocess.run(cmd, check=not SMOKE, cwd=REPO)
+# GRPO forbids nn.DataParallel (the 2-GPU default): pin to one GPU.
+grpo_env = {**os.environ, "CUDA_VISIBLE_DEVICES": "0"}
+subprocess.run(cmd, check=not SMOKE, cwd=REPO, env=grpo_env)
 
 # %%
 # Inspect rollouts: completions, component rewards, hallucination flags.
@@ -140,14 +143,16 @@ if RUN_FULL:
     subprocess.run(
         [
             sys.executable, "-m", "sqlpilot.training.train_grpo",
-            "--config", "configs/grpo_t4.yaml",
+            "--config", "configs/grpo_t4_1p5b.yaml",
             "--data", str(TRAIN_JSONL),
             "--sft-adapter", str(SFT_ADAPTER),
             "--db-root", str(DB_ROOT),
+            "--base-model", "Qwen/Qwen2.5-Coder-1.5B-Instruct",
             "--output-dir", str(WORKING / "outputs" / "grpo-t4"),
         ],
         check=True,
         cwd=REPO,
+        env=grpo_env,
     )
 
 # %%

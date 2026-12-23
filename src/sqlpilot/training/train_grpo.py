@@ -149,6 +149,23 @@ def _load_merged_policy(cfg: GRPOConfig, sft_adapter: str | None) -> Any:
     return model
 
 
+def _ensure_single_gpu_visible() -> None:
+    """Pin GRPO to one GPU unless launched via torchrun/accelerate.
+
+    TRL's GRPOTrainer rejects nn.DataParallel, which HF Trainer selects
+    automatically when >1 GPU is visible to a single process (the Kaggle
+    T4x2 default). Setting CUDA_VISIBLE_DEVICES=0 before CUDA initializes
+    keeps the trainer on the supported single-process path. Under a real
+    torchrun launch (LOCAL_RANK/RANK present) each rank already gets its
+    own device, so we leave the environment untouched.
+    """
+    import os
+
+    if "LOCAL_RANK" in os.environ or "RANK" in os.environ:
+        return
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+
+
 def train_grpo(
     config_path: str | Path,
     data_path: str | Path,
@@ -160,6 +177,7 @@ def train_grpo(
     base_model_override: str | None = None,
 ) -> dict[str, Any]:
     """Run Stage-2 GRPO and return a run summary."""
+    _ensure_single_gpu_visible()
     import inspect
 
     from trl import GRPOConfig as TRLGRPOConfig
@@ -267,6 +285,7 @@ def train_grpo(
 
 
 def main(argv: list[str] | None = None) -> None:
+    _ensure_single_gpu_visible()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default="configs/grpo_t4.yaml")
     parser.add_argument("--data", default="data/processed/train.jsonl")

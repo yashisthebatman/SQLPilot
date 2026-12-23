@@ -31,6 +31,12 @@ def train_dpo(
 ) -> dict[str, Any]:
     """Run DPO and return a run summary."""
     import inspect
+    import os
+
+    # Trainer would pick nn.DataParallel on multi-GPU Kaggle; DPO needs
+    # single-process (or a real torchrun launch). Pin before CUDA init.
+    if "LOCAL_RANK" not in os.environ and "RANK" not in os.environ:
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 
     from peft import PeftModel, prepare_model_for_kbit_training
     from trl import DPOConfig as TRLDPOConfig
