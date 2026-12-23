@@ -157,6 +157,7 @@ def train_grpo(
     db_root: str | Path | None = None,
     max_prompts: int | None = None,
     resume_from: str | None = None,
+    base_model_override: str | None = None,
 ) -> dict[str, Any]:
     """Run Stage-2 GRPO and return a run summary."""
     import inspect
@@ -173,6 +174,8 @@ def train_grpo(
     )
 
     cfg = GRPOConfig.from_yaml(config_path)
+    if base_model_override:
+        cfg.model.base_model = base_model_override
     out_dir = Path(output_dir or cfg.training.get("output_dir", "outputs/grpo-t4"))
     rollout_log = cfg.training.get("rollout_log_path", "eval_outputs/grpo_rollouts_sample.jsonl")
     telemetry_log = cfg.training.get(
@@ -268,6 +271,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--config", default="configs/grpo_t4.yaml")
     parser.add_argument("--data", default="data/processed/train.jsonl")
     parser.add_argument("--sft-adapter", default=None, help="Stage-1 adapter dir to merge")
+    parser.add_argument(
+        "--base-model", default=None,
+        help="Override config base model (must match the adapter's base!)",
+    )
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--db-root", default=None, help="Spider databases/ dir for db resolution")
     parser.add_argument("--max-prompts", type=int, default=None)
@@ -281,6 +288,7 @@ def main(argv: list[str] | None = None) -> None:
         db_root=args.db_root,
         max_prompts=args.max_prompts,
         resume_from=args.resume_from,
+        base_model_override=args.base_model,
     )
 
 

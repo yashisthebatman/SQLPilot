@@ -68,6 +68,9 @@ def find_adapter() -> Path:
         if root.exists():
             hits = sorted(root.rglob("adapter_config.json"))
             hits = [h for h in hits if "sft" in str(h).lower()]
+            real = [h for h in hits if "smoke" not in str(h).lower()]
+            if real:
+                return real[0].parent
             if hits:
                 return hits[0].parent
     raise FileNotFoundError("SFT adapter not found; mount the notebook-02 output dataset.")

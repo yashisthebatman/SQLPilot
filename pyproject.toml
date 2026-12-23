@@ -60,5 +60,6 @@ target-version = "py310"
 select = ["E", "F", "W", "I"]
 
 [tool.ruff.lint.per-file-ignores]
-# Kaggle cell scripts import after sys.path setup by construction.
+# Kaggle cell scripts/notebooks import after sys.path setup by construction.
 "notebooks/*.py" = ["E402"]
+"notebooks/*.ipynb" = ["E402"]

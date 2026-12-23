@@ -1,0 +1,59 @@
+# Stage 2 GRPO — 1.5B variant matching configs/sft_t4_1p5b.yaml.
+#
+# The init adapter MUST come from the same base model (1.5B here); the
+# notebook passes --base-model explicitly so a stale env/config default
+# can never silently load the 3B base against a 1.5B adapter.
+# Memory: policy + reference in 4-bit ~= 0.9 GB each, generation batch 8
+# (per_device 2 x accum 4) KV cache ~1 GB -> est. ~4-6 GB total on a T4.
+model:
+  base_model: "${SQLPILOT_BASE_MODEL:-Qwen/Qwen2.5-Coder-1.5B-Instruct}"
+  sft_adapter_path: ""
+  attn_implementation: sdpa
+  use_cache: true
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_compute_dtype: float16
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: all-linear
+  bias: none
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: outputs/grpo-1p5b-t4
+  num_generations: 4
+  max_prompt_length: 900
+  max_completion_length: 256
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 4
+  learning_rate: 0.000005
+  lr_scheduler_type: constant_with_warmup
+  warmup_ratio: 0.05
+  beta: 0.04
+  temperature: 0.8
+  top_p: 0.95
+  epsilon: 0.2
+  loss_type: std
+  max_steps: -1
+  logging_steps: 1
+  save_steps: 50
+  save_total_limit: 3
+  fp16: true
+  bf16: false
+  gradient_checkpointing: true
+  optim: paged_adamw_8bit
+  report_to: none
+  seed: 13
+  use_vllm: false
+  rollout_log_path: eval_outputs/grpo_rollouts_sample.jsonl
+  reward_log_path: eval_outputs/grpo_reward_telemetry.jsonl
+
+verifier:
+  timeout_s: 2.0
+  max_rows: 1000
