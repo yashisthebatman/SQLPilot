@@ -47,7 +47,7 @@ print("repo:", REPO)
 # Core deps are tiny (sqlglot + pyyaml). Training deps come in notebook 02.
 subprocess.run(
     [sys.executable, "-m", "pip", "install", "-q", "sqlglot>=25", "PyYAML>=6"],
-    check=False,
+    check=True,
 )
 
 # %%

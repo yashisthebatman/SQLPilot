@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from sqlpilot.verifier.ast_checks import is_readonly, parse_sql, validate_against_schema
+from sqlpilot.verifier.ast_checks import (
+    BLOCKED_NODE_TYPES,
+    _existing_types,
+    is_readonly,
+    parse_sql,
+    validate_against_schema,
+)
 
 DESTRUCTIVE = [
     "INSERT INTO users VALUES (9, 'X', 'US')",
@@ -27,6 +33,13 @@ def check(sql, schema):
     parsed = parse_sql(sql)
     assert parsed.ok, parsed.error
     return validate_against_schema(parsed, schema)
+
+
+def test_existing_types_skips_missing_sqlglot_classes():
+    # Regression: Kaggle's older sqlglot lacks exp.Attach -> import crashed.
+    resolved = _existing_types(("Select", "DefinitelyNotARealClass", "Column"))
+    assert len(resolved) == 2
+    assert all(isinstance(cls, type) for cls in BLOCKED_NODE_TYPES)
 
 
 def test_parse_syntax_error():

@@ -49,7 +49,7 @@ subprocess.run(
         "transformers>=4.44", "peft>=0.12", "trl>=0.12", "datasets>=2.21",
         "accelerate>=0.33", "bitsandbytes>=0.43", "sqlglot>=25",
     ],
-    check=False,
+    check=True,
 )
 sys.path.insert(0, str(REPO / "src"))
 

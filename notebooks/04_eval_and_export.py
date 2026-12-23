@@ -46,7 +46,7 @@ subprocess.run(
     [sys.executable, "-m", "pip", "install", "-q",
      "transformers>=4.44", "peft>=0.12", "trl>=0.12", "datasets>=2.21",
      "accelerate>=0.33", "bitsandbytes>=0.43", "sqlglot>=25", "PyYAML>=6"],
-    check=False,
+    check=True,
 )
 
 # %%

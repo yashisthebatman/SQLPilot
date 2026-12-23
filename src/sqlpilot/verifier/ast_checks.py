@@ -25,26 +25,45 @@ from sqlglot import exp
 # sqlglot warns loudly on Command fallbacks; we classify those ourselves.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
-READONLY_STATEMENT_TYPES = (exp.Select, exp.Union, exp.Intersect, exp.Except, exp.Values)
+def _existing_types(names: tuple[str, ...]) -> tuple[type, ...]:
+    """Resolve sqlglot expression classes by name, skipping ones this
+    sqlglot version doesn't have yet (e.g. ``exp.Attach`` is absent in older
+    releases — referencing it directly crashes at import time, which is
+    exactly the Kaggle failure this guards against). Missing classes are
+    safe to skip: unrecognized statements fall back to ``exp.Command``,
+    which is never in the read-only allowlist."""
+    resolved = []
+    for name in names:
+        cls = getattr(exp, name, None)
+        if isinstance(cls, type):
+            resolved.append(cls)
+    return tuple(resolved)
 
-BLOCKED_NODE_TYPES = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Drop,
-    exp.Create,
-    exp.Alter,
-    exp.TruncateTable,
-    exp.Pragma,
-    exp.Attach,
-    exp.Detach,
-    exp.Transaction,
-    exp.Analyze,
-    exp.Cache,
-    exp.Command,
-    exp.Schema,
-    exp.LoadData,
-    exp.Merge,
+
+READONLY_STATEMENT_TYPES = _existing_types(
+    ("Select", "Union", "Intersect", "Except", "Values")
+)
+
+BLOCKED_NODE_TYPES = _existing_types(
+    (
+        "Insert",
+        "Update",
+        "Delete",
+        "Drop",
+        "Create",
+        "Alter",
+        "TruncateTable",
+        "Pragma",
+        "Attach",
+        "Detach",
+        "Transaction",
+        "Analyze",
+        "Cache",
+        "Command",
+        "Schema",
+        "LoadData",
+        "Merge",
+    )
 )
 
 SQLITE_ROWID_ALIASES = {"rowid", "_rowid_", "oid"}
