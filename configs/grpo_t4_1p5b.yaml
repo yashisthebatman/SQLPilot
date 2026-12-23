@@ -27,6 +27,7 @@ lora:
 
 training:
   output_dir: outputs/grpo-1p5b-t4
+  num_train_epochs: 1.0  # explicit! HF default is 3 (measured: 10.5k steps ~= 100h)
   num_generations: 4
   max_prompt_length: 900
   max_completion_length: 192

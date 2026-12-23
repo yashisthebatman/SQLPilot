@@ -28,6 +28,7 @@ lora:
 
 training:
   output_dir: outputs/grpo-t4
+  num_train_epochs: 1.0  # explicit! HF default is 3 epochs
   num_generations: 4                  # rollouts per prompt; try 6 only with headroom
   max_prompt_length: 900
   max_completion_length: 192
