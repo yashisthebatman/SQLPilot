@@ -30,7 +30,7 @@ training:
   output_dir: outputs/grpo-t4
   num_generations: 4                  # rollouts per prompt; try 6 only with headroom
   max_prompt_length: 900
-  max_completion_length: 256
+  max_completion_length: 192
   per_device_train_batch_size: 1
   gradient_accumulation_steps: 8      # generation batch = 8 completions = 2 prompts/step
   learning_rate: 0.000005             # 40x lower than SFT: prevents policy collapse
@@ -41,7 +41,8 @@ training:
   top_p: 0.95
   epsilon: 0.2
   # loss_type intentionally unset: use installed TRL default ("grpo")
-  max_steps: -1
+  # Hard cap: HF-generate GRPO measured ~35 s/step on T4; 300 steps ~= 2-3 h.
+  max_steps: 300
   logging_steps: 1
   save_steps: 50
   save_total_limit: 3

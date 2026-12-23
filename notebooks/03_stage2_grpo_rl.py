@@ -149,6 +149,7 @@ if RUN_FULL:
             "--db-root", str(DB_ROOT),
             "--base-model", "Qwen/Qwen2.5-Coder-1.5B-Instruct",
             "--output-dir", str(WORKING / "outputs" / "grpo-t4"),
+            "--max-prompts", "1200",  # cap: ~35s/step HF generation on T4; full epoch ~= 30h
         ],
         check=True,
         cwd=REPO,
